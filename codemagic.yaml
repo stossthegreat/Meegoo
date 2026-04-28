@@ -1,0 +1,148 @@
+workflows:
+  android-release:
+    name: Android — release bundle
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: stable
+      java: 17
+      groups:
+        - keystore_credentials   # CM_KEYSTORE / CM_KEYSTORE_PASSWORD / CM_KEY_ALIAS / CM_KEY_PASSWORD
+        - google_play            # GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+      vars:
+        PACKAGE_NAME: com.meego.meego
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $FLUTTER_ROOT/.pub-cache
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
+    scripts:
+      - name: Set up local.properties
+        script: |
+          echo "flutter.sdk=$HOME/programs/flutter" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Set up keystore
+        script: |
+          echo $CM_KEYSTORE | base64 --decode > /tmp/keystore.jks
+          cat <<EOF > "$CM_BUILD_DIR/android/key.properties"
+          storePassword=$CM_KEYSTORE_PASSWORD
+          keyPassword=$CM_KEY_PASSWORD
+          keyAlias=$CM_KEY_ALIAS
+          storeFile=/tmp/keystore.jks
+          EOF
+      - name: Flutter pub get
+        script: flutter pub get
+      - name: Flutter analyze
+        script: flutter analyze
+      - name: Flutter test
+        script: flutter test
+      - name: Build appbundle
+        script: |
+          flutter build appbundle --release \
+            --build-name=1.0.$PROJECT_BUILD_NUMBER \
+            --build-number=$PROJECT_BUILD_NUMBER
+      - name: Verify 16KB native-lib alignment
+        script: |
+          # Fail the build if any .so isn't 16KB-aligned. Required by Play Store
+          # for new uploads from November 2025.
+          AAB=$(find build -name '*.aab' | head -1)
+          unzip -o "$AAB" -d /tmp/aab > /dev/null
+          for so in $(find /tmp/aab -name '*.so'); do
+            if ! python3 -c "
+          import sys
+          with open('$so','rb') as f:
+              data = f.read()
+          # ELF program-header alignment check on LOAD segments
+          # Requires p_align >= 0x4000 on every PT_LOAD entry
+          import struct
+          if data[:4] != b'\x7fELF':
+              sys.exit(0)
+          ei_class = data[4]
+          ph_off  = struct.unpack_from('<Q', data, 32)[0] if ei_class==2 else struct.unpack_from('<I', data, 28)[0]
+          ph_esz  = struct.unpack_from('<H', data, 54)[0] if ei_class==2 else struct.unpack_from('<H', data, 42)[0]
+          ph_num  = struct.unpack_from('<H', data, 56)[0] if ei_class==2 else struct.unpack_from('<H', data, 44)[0]
+          PT_LOAD = 1
+          ok = True
+          for i in range(ph_num):
+              base = ph_off + i*ph_esz
+              p_type = struct.unpack_from('<I', data, base)[0]
+              if p_type != PT_LOAD: continue
+              p_align = struct.unpack_from('<Q', data, base+(48 if ei_class==2 else 28))[0]
+              if p_align < 0x4000:
+                  print('::error:: $so has p_align=', hex(p_align)); ok=False
+          sys.exit(0 if ok else 1)
+          "; then
+              echo "16KB alignment check FAILED for $so"
+              exit 1
+            fi
+          done
+          echo "All native libs are 16KB-aligned ✓"
+    artifacts:
+      - build/**/outputs/**/*.aab
+      - build/**/outputs/**/mapping.txt
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true
+
+  ios-release:
+    name: iOS — App Store IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: meego_app_store_connect
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.meego.app
+      vars:
+        APP_STORE_APPLE_ID: 0000000000        # set me after the app record exists
+    cache:
+      cache_paths:
+        - $HOME/Library/Caches/CocoaPods
+        - $FLUTTER_ROOT/.pub-cache
+        - $HOME/Library/Developer/Xcode/DerivedData
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
+    scripts:
+      - name: Flutter pub get
+        script: flutter pub get
+      - name: Flutter analyze
+        script: flutter analyze
+      - name: Flutter test
+        script: flutter test
+      - name: Pod install
+        script: |
+          cd ios
+          pod install
+      - name: Set Info.plist build number
+        script: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $PROJECT_BUILD_NUMBER" \
+            $CM_BUILD_DIR/ios/Runner/Info.plist
+      - name: Build IPA
+        script: |
+          flutter build ipa --release \
+            --build-name=1.0.$PROJECT_BUILD_NUMBER \
+            --build-number=$PROJECT_BUILD_NUMBER \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        beta_groups:
+          - internal
