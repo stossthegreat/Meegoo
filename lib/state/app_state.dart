@@ -36,6 +36,7 @@ class AppState extends ChangeNotifier {
   static const _kIsPro = 'is_pro';
   static const _kSessionDates = 'session_dates';
   static const _kLevel = 'learner_level';
+  static const _kCurrentLesson = 'current_lesson_id';
 
   bool _ready = false;
   bool get ready => _ready;
@@ -73,6 +74,9 @@ class AppState extends ChangeNotifier {
   LearnerLevel _level = LearnerLevel.beginner;
   LearnerLevel get level => _level;
 
+  String? _currentLessonId;
+  String? get currentLessonId => _currentLessonId;
+
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     _onboardingDone = p.getBool(_kOnboardingDone) ?? false;
@@ -88,14 +92,26 @@ class AppState extends ChangeNotifier {
         (p.getStringList(_kSessionDates) ?? const <String>[]).toSet();
     final levelIdx = p.getInt(_kLevel) ?? 0;
     _level = LearnerLevel.values[levelIdx.clamp(0, LearnerLevel.values.length - 1)];
+    _currentLessonId = p.getString(_kCurrentLesson);
     _ready = true;
     notifyListeners();
   }
 
   Future<void> setLevel(LearnerLevel level) async {
     _level = level;
+    // Switching level resets the current-lesson pointer so the dropdown
+    // jumps to the first lesson of the new tier.
+    _currentLessonId = null;
     final p = await SharedPreferences.getInstance();
     await p.setInt(_kLevel, level.index);
+    await p.remove(_kCurrentLesson);
+    notifyListeners();
+  }
+
+  Future<void> setCurrentLesson(String lessonId) async {
+    _currentLessonId = lessonId;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kCurrentLesson, lessonId);
     notifyListeners();
   }
 

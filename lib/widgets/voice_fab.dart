@@ -4,21 +4,21 @@ import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
 
-/// The voice FAB. Big, accent-filled, lives bottom-center of the home shell.
-///
-/// Idle: still circle, mic icon, very subtle slow halo.
-/// Pressed/active: three concentric ripple rings expanding outward, plus a
-/// five-bar audio waveform replacing the mic icon. The whole thing is the
-/// "talk to your teacher" gesture across every tab.
+/// The voice FAB. A wide rectangle with sharp-ish edges and a row of vertical
+/// bars inside that breathe at idle and dance like an audio waveform when
+/// the user is mid-utterance. Lives bottom-center of the home shell on every
+/// tab — same affordance everywhere: "talk to your teacher".
 class VoiceFab extends StatefulWidget {
   const VoiceFab({
     super.key,
     required this.onTap,
-    this.size = 92,
+    this.width = 232,
+    this.height = 80,
   });
 
   final VoidCallback onTap;
-  final double size;
+  final double width;
+  final double height;
 
   @override
   State<VoiceFab> createState() => _VoiceFabState();
@@ -26,240 +26,216 @@ class VoiceFab extends StatefulWidget {
 
 class _VoiceFabState extends State<VoiceFab>
     with TickerProviderStateMixin {
-  late final AnimationController _ripple;
   late final AnimationController _wave;
-  late final AnimationController _idleHalo;
+  late final AnimationController _idle;
+  late final AnimationController _press;
   bool _active = false;
 
   @override
   void initState() {
     super.initState();
-    _ripple = AnimationController(
+    _idle = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    );
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
     _wave = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
     );
-    _idleHalo = AnimationController(
+    _press = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat(reverse: true);
+      duration: const Duration(milliseconds: 220),
+    );
   }
 
   @override
   void dispose() {
-    _ripple.dispose();
     _wave.dispose();
-    _idleHalo.dispose();
+    _idle.dispose();
+    _press.dispose();
     super.dispose();
   }
 
-  void _press() async {
+  Future<void> _trigger() async {
     if (_active) return;
     setState(() => _active = true);
-    _ripple.repeat();
+    _press.forward();
     _wave.repeat();
     widget.onTap();
-    // Hold the active state briefly so the press feels tactile even after
-    // navigation. Real voice integration will own this lifecycle.
+    // Tactile dwell so the press feels real even after the navigation.
+    // Real voice integration will own this lifecycle.
     await Future.delayed(const Duration(milliseconds: 700));
     if (!mounted) return;
     setState(() => _active = false);
-    _ripple.stop();
-    _ripple.reset();
+    _press.reverse();
     _wave.stop();
     _wave.reset();
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = widget.size;
-    final ringSpread = size * 1.9;
-
-    return SizedBox(
-      width: ringSpread,
-      height: ringSpread,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // Idle slow halo — multi-layer, breathing, gives the FAB presence
-          // without animating loudly.
-          AnimatedBuilder(
-            animation: _idleHalo,
-            builder: (_, __) {
-              if (_active) return const SizedBox.shrink();
-              final v = _idleHalo.value;
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  Container(
-                    width: size + 38 + 8 * v,
-                    height: size + 38 + 8 * v,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.accent
-                          .withValues(alpha: 0.04 + 0.03 * v),
+    return GestureDetector(
+      onTap: _trigger,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_idle, _wave, _press]),
+        builder: (context, _) {
+          final pressV = _press.value;
+          // Outer ambient halo — soft ember bloom, very subtle, gives the
+          // bar weight without breaking the flat-white aesthetic.
+          return Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              _Halo(
+                width: widget.width + 36 + 8 * _idle.value,
+                height: widget.height + 22 + 6 * _idle.value,
+                opacity: 0.04 + 0.04 * _idle.value + 0.06 * pressV,
+                radius: 14,
+              ),
+              _Halo(
+                width: widget.width + 14 + 6 * _idle.value,
+                height: widget.height + 10 + 4 * _idle.value,
+                opacity: 0.07 + 0.05 * _idle.value + 0.10 * pressV,
+                radius: 10,
+              ),
+              Transform.scale(
+                scale: 1.0 + pressV * 0.03,
+                child: Container(
+                  width: widget.width,
+                  height: widget.height,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFFFF6B49),
+                        AppColors.accent,
+                        AppColors.accentDeep,
+                      ],
+                      stops: [0.0, 0.55, 1.0],
                     ),
-                  ),
-                  Container(
-                    width: size + 18 + 6 * v,
-                    height: size + 18 + 6 * v,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.accent
-                          .withValues(alpha: 0.07 + 0.05 * v),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-          // Active expanding ripples — three rings at staggered phases.
-          if (_active)
-            AnimatedBuilder(
-              animation: _ripple,
-              builder: (_, __) {
-                return Stack(
-                  alignment: Alignment.center,
-                  children: List.generate(3, (i) {
-                    final phase = (_ripple.value + i / 3) % 1.0;
-                    final scale = size + (ringSpread - size) * phase;
-                    final opacity = (1 - phase) * 0.45;
-                    return Container(
-                      width: scale,
-                      height: scale,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.accent.withValues(alpha: opacity),
-                          width: 2,
-                        ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.accent.withValues(alpha: 0.42),
+                        blurRadius: 36,
+                        spreadRadius: 1,
+                        offset: const Offset(0, 14),
                       ),
-                    );
-                  }),
-                );
-              },
-            ),
-          // The button itself.
-          GestureDetector(
-            onTap: _press,
-            child: AnimatedScale(
-              scale: _active ? 1.05 : 1.0,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutBack,
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  // Soft radial gradient gives the FAB the "oozing" depth
-                  // without compromising the flat-white aesthetic of the
-                  // rest of the app.
-                  gradient: const RadialGradient(
-                    center: Alignment(-0.2, -0.4),
-                    radius: 0.95,
-                    colors: [
-                      Color(0xFFFF6B49),
-                      AppColors.accent,
-                      AppColors.accentDeep,
+                      BoxShadow(
+                        color: AppColors.accentDeep.withValues(alpha: 0.20),
+                        blurRadius: 14,
+                        offset: const Offset(0, 6),
+                      ),
                     ],
-                    stops: [0.0, 0.55, 1.0],
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.accent.withValues(alpha: 0.40),
-                      blurRadius: 32,
-                      spreadRadius: 2,
-                      offset: const Offset(0, 12),
+                  child: CustomPaint(
+                    painter: _BarsPainter(
+                      activeAmount: _active ? 1.0 : 0.0,
+                      idlePhase: _idle.value,
+                      wavePhase: _wave.value,
                     ),
-                    BoxShadow(
-                      color: AppColors.accentDeep.withValues(alpha: 0.18),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: _active
-                      ? _Waveform(
-                          controller: _wave,
-                          color: Colors.white,
-                          size: size * 0.46,
-                        )
-                      : Icon(
-                          Icons.mic_rounded,
-                          color: Colors.white,
-                          size: size * 0.46,
-                        ),
+                  ),
                 ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-/// Five vertical bars, each oscillating with its own phase. Siri-style.
-class _Waveform extends StatelessWidget {
-  const _Waveform({
-    required this.controller,
-    required this.color,
-    required this.size,
+class _Halo extends StatelessWidget {
+  const _Halo({
+    required this.width,
+    required this.height,
+    required this.opacity,
+    required this.radius,
   });
-
-  final AnimationController controller;
-  final Color color;
-  final double size;
+  final double width;
+  final double height;
+  final double opacity;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (_, __) {
-        return CustomPaint(
-          size: Size(size * 1.3, size),
-          painter: _WaveformPainter(
-            value: controller.value,
-            color: color,
-          ),
-        );
-      },
+    return IgnorePointer(
+      child: Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: AppColors.accent.withValues(alpha: opacity.clamp(0, 1)),
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      ),
     );
   }
 }
 
-class _WaveformPainter extends CustomPainter {
-  _WaveformPainter({required this.value, required this.color});
+/// Paints the row of vertical waveform bars inside the FAB.
+///
+/// At idle, the bars sit at a small uniform height with a gentle breathing
+/// modulation. As `activeAmount` ramps to 1 the bars spring to varying
+/// heights driven by per-bar sine phases — the classic audio-recording
+/// dance, but big and unmistakable.
+class _BarsPainter extends CustomPainter {
+  _BarsPainter({
+    required this.activeAmount,
+    required this.idlePhase,
+    required this.wavePhase,
+  });
 
-  final double value;
-  final Color color;
+  final double activeAmount;
+  final double idlePhase;
+  final double wavePhase;
+
+  static const int _barCount = 9;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = color
+      ..color = Colors.white
       ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width / 18;
+      ..style = PaintingStyle.stroke;
 
-    const bars = 5;
-    final spacing = size.width / (bars + 1);
-    for (int i = 0; i < bars; i++) {
-      final phase = (value * 2 * math.pi) + i * 0.85;
-      final amp = 0.25 + 0.55 * (0.5 + 0.5 * math.sin(phase));
-      final h = size.height * amp;
+    final barWidth = size.width * 0.045;
+    paint.strokeWidth = barWidth;
+
+    final spacing = size.width / (_barCount + 1);
+    final centerY = size.height / 2;
+    final maxH = size.height * 0.66;
+    final idleH = size.height * 0.18;
+
+    // Smooth interp between idle uniform height and active varying heights.
+    for (int i = 0; i < _barCount; i++) {
       final x = spacing * (i + 1);
-      final yTop = (size.height - h) / 2;
-      final yBottom = yTop + h;
-      canvas.drawLine(Offset(x, yTop), Offset(x, yBottom), paint);
+
+      // Idle modulation — subtle, breathing.
+      final idleMod =
+          0.5 + 0.5 * math.sin(idlePhase * math.pi * 2 + i * 0.45);
+      final idleHeight = idleH * (0.85 + 0.15 * idleMod);
+
+      // Active waveform — varied heights driven by per-bar phase.
+      final wavePh = wavePhase * math.pi * 2 + i * 0.85;
+      final waveAmp = 0.3 + 0.7 * (0.5 + 0.5 * math.sin(wavePh));
+      final waveHeight = maxH * waveAmp;
+
+      // Lerp between idle and active based on activeAmount.
+      final h = idleHeight + (waveHeight - idleHeight) * activeAmount;
+
+      canvas.drawLine(
+        Offset(x, centerY - h / 2),
+        Offset(x, centerY + h / 2),
+        paint,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(covariant _WaveformPainter old) =>
-      old.value != value || old.color != color;
+  bool shouldRepaint(covariant _BarsPainter old) =>
+      old.activeAmount != activeAmount ||
+      old.idlePhase != idlePhase ||
+      old.wavePhase != wavePhase;
 }

@@ -60,18 +60,23 @@ class LevelChip extends StatelessWidget {
         LearnerLevel.advanced => AppColors.accentDeep,
       };
 
-  void _open(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.canvas,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.xl),
-        ),
+  void _open(BuildContext context) => openLevelSheet(context);
+}
+
+/// Public entry point so screens outside the chip (the Learn tab's wide
+/// level dropdown, for instance) can open the same picker without
+/// duplicating the sheet definition.
+void openLevelSheet(BuildContext context) {
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: AppColors.canvas,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppRadius.xl),
       ),
-      builder: (_) => const _LevelSheet(),
-    );
-  }
+    ),
+    builder: (_) => const _LevelSheet(),
+  );
 }
 
 class _LevelSheet extends StatelessWidget {

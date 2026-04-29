@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/lesson.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/voice_fab.dart';
@@ -33,12 +34,37 @@ class _HomeShellState extends State<HomeShell> {
     final state = context.read<AppState>();
     final course = state.selectedCourse;
     if (course.lessons.isEmpty) return;
-    final next = course.lessons.firstWhere(
-      (l) => !state.completedLessons.contains(l.id),
-      orElse: () => course.lessons.last,
-    );
+
+    // Map the chosen learner level to a course tier so the FAB always
+    // launches a lesson from the tier the dropdown is showing.
+    final tier = switch (state.level) {
+      LearnerLevel.beginner => CourseTier.foundation,
+      LearnerLevel.intermediate => CourseTier.advanced,
+      LearnerLevel.advanced => CourseTier.mastery,
+    };
+    final tierLessons =
+        course.lessons.where((l) => l.tier == tier).toList();
+    if (tierLessons.isEmpty) return;
+
+    Lesson target;
+    final stored = state.currentLessonId;
+    if (stored != null) {
+      final hit = tierLessons.where((l) => l.id == stored).toList();
+      target = hit.isNotEmpty
+          ? hit.first
+          : tierLessons.firstWhere(
+              (l) => !state.completedLessons.contains(l.id),
+              orElse: () => tierLessons.first,
+            );
+    } else {
+      target = tierLessons.firstWhere(
+        (l) => !state.completedLessons.contains(l.id),
+        orElse: () => tierLessons.first,
+      );
+    }
+
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => LessonPlayerScreen(lesson: next)),
+      MaterialPageRoute(builder: (_) => LessonPlayerScreen(lesson: target)),
     );
   }
 
